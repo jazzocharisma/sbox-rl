@@ -7,7 +7,7 @@ from PIL import Image
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from metrics import evaluate, ddt, lat, invert, is_bijective
+from metrics import evaluate, ddt, lat, invert, is_bijective, sac_matrix
 from aes import AES128, aes_sbox
 from infer import generate
 
@@ -16,7 +16,7 @@ FINAL = os.path.join(ROOT, "results", "sbox_final.csv")
 AES_S = aes_sbox()
 
 st.set_page_config(page_title="S-Box RL", layout="wide")
-page = st.sidebar.radio("Halaman", ["Beranda", "Generator", "Analisis S-box", "Uji AES", "Eksperimen"])
+page = st.sidebar.radio("Halaman", ["Beranda", "Generator", "Pengujian S-box", "Uji AES", "Eksperimen"])
 st.sidebar.warning("AES dengan S-box baru BUKAN AES standar. Hanya untuk tugas kuliah, jangan dipakai untuk data nyata.")
 
 
@@ -66,23 +66,50 @@ elif page == "Generator":
         st.session_state["sbox"] = fin
         st.rerun()
 
-elif page == "Analisis S-box":
-    st.header("Analisis S-box")
-    s = get_new_sbox()
-    if s is None:
-        st.info("Bangkitkan S-box di halaman Generator.")
+elif page == "Pengujian S-box":
+    st.header("Pengujian S-box")
+    st.write("Menghitung NL, SAC, BIC-NL, BIC-SAC, LAP, dan DAP, lalu membandingkannya dengan S-box AES asli.")
+    import re
+    sumber = st.radio("S-box yang diuji", ["S-box aktif (Generator / final)", "Unggah CSV (256 nilai)"], horizontal=True)
+    s = None
+    if sumber.startswith("S-box aktif"):
+        s = get_new_sbox()
+        if s is None:
+            st.info("Bangkitkan S-box di halaman Generator, atau pilih unggah CSV.")
     else:
+        f = st.file_uploader("CSV berisi 256 angka (dipisah koma, spasi, atau baris baru)", type=["csv", "txt"], key="up_sbox")
+        if f is not None:
+            try:
+                vals = [int(v) for v in re.split(r"[,\s;]+", f.getvalue().decode().strip()) if v != ""]
+                s = np.array(vals)
+                if len(s) != 256 or not is_bijective(s):
+                    st.error(f"Bukan S-box 8x8 yang bijektif (terbaca {len(s)} nilai, harus 256 nilai unik 0 sampai 255).")
+                    s = None
+            except Exception as e:
+                st.error(f"Berkas tidak bisa dibaca: {e}")
+                s = None
+    if s is not None:
+        import pandas as pd
+        from compare import compare_rows
         a, b = evaluate(AES_S), evaluate(s)
-        rows = []
-        for k in ["bijective", "NL", "DU", "LAP", "DAP", "fixed_points", "opposite_fixed_points", "bic_nl_min", "bic_sac_mean"]:
-            rows.append({"Metrik": k, "AES": str(a[k]), "Baru": str(b[k])})
-        rows.append({"Metrik": "SAC rata-rata", "AES": f'{a["SAC"]["mean"]:.4f}', "Baru": f'{b["SAC"]["mean"]:.4f}'})
-        rows.append({"Metrik": "SAC simpangan maks", "AES": f'{a["SAC"]["max_dev"]:.4f}', "Baru": f'{b["SAC"]["max_dev"]:.4f}'})
-        st.dataframe(rows, width="stretch")
+        df = pd.DataFrame(compare_rows(a, b))
+        st.subheader("Perbandingan dengan AES asli")
+        st.dataframe(df, hide_index=True, width="stretch")
+        st.download_button("Unduh tabel (CSV)", df.to_csv(index=False), "perbandingan_sbox.csv")
+        st.caption("SAC dan BIC-SAC dinilai dari kedekatan ke 0,5. Informasi tambahan: "
+                   f"DU AES {a['DU']} vs baru {b['DU']}; fixed point AES {a['fixed_points']} vs baru {b['fixed_points']}; "
+                   f"opposite fixed point AES {a['opposite_fixed_points']} vs baru {b['opposite_fixed_points']}.")
+        st.subheader("Matriks SAC (ideal 0,5)")
+        c1, c2 = st.columns(2)
+        for col, (nm, box) in zip((c1, c2), [("AES asli", AES_S), ("S-box baru", s)]):
+            fig = px.imshow(sac_matrix(box), zmin=0.3, zmax=0.7, color_continuous_scale="RdBu", color_continuous_midpoint=0.5,
+                            labels=dict(x="bit output", y="bit input"), title=f"SAC {nm}", text_auto=".2f")
+            col.plotly_chart(fig, width="stretch")
+        st.subheader("Heatmap DDT dan LAT")
         for name, fn in [("DDT", ddt), ("LAT", lat)]:
             c1, c2 = st.columns(2)
-            c1.plotly_chart(px.imshow(fn(AES_S)[:, :], title=f"{name} AES", aspect="auto"), width="stretch")
-            c2.plotly_chart(px.imshow(fn(s)[:, :], title=f"{name} Baru", aspect="auto"), width="stretch")
+            c1.plotly_chart(px.imshow(fn(AES_S), title=f"{name} AES", aspect="auto"), width="stretch")
+            c2.plotly_chart(px.imshow(fn(s), title=f"{name} S-box baru", aspect="auto"), width="stretch")
 
 elif page == "Uji AES":
     st.header("Uji AES-128: asli vs S-box baru")

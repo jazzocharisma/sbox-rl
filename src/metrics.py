@@ -118,7 +118,8 @@ def bic(sbox):
             nls.append(N // 2 - int(np.abs(W).max()) // 2)
             for i in range(n):
                 sacs.append(np.mean(f ^ f[x ^ (1 << i)]))
-    return {"bic_nl_min": int(min(nls)), "bic_sac_mean": float(np.mean(sacs))}
+    return {"bic_nl_min": int(min(nls)), "bic_nl_mean": float(np.mean(nls)),
+            "bic_sac_mean": float(np.mean(sacs)), "bic_sac_max_dev": float(np.max(np.abs(np.array(sacs) - 0.5)))}
 
 
 def fixed_points(sbox):
